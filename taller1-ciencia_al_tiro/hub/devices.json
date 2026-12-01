@@ -27,8 +27,8 @@
     "casa1": {
       "mode": "manual",
       "fan": false,
-      "threshold": 29.5,
-      "version": 42
+      "threshold": 19,
+      "version": 49
     },
     "casa2": {
       "mode": "auto",

@@ -29,12 +29,12 @@
 #endif
 
 // ── SENSOR (LM35) ─────────────────────────────────────────
-const int lm35_pin = 34;          // ADC1_CH6 · nunca en GPIO14 (ADC2 muere con WiFi)
+const int lm35_pin = 32;          // ADC1_CH6 · nunca en GPIO14 (ADC2 muere con WiFi)
 
 // ── ACTUADORES ────────────────────────────────────────────
 const int fan_pin  = 4;
 const int led_pin  = 2;
-const int ledR_pin = 32;
+const int ledR_pin = 35;
 const int ledG_pin = 33;
 const int ledB_pin = 25;
 
