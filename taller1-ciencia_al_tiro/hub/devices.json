@@ -1,0 +1,52 @@
+{
+  "hubName": "Taller Casa Sustentable",
+  "thresholdDefault": 24,
+  "devices": [
+    {
+      "id": "casa1",
+      "name": "Casa 1",
+      "color": "#38bdf8"
+    },
+    {
+      "id": "casa2",
+      "name": "Casa 2",
+      "color": "#a78bfa"
+    },
+    {
+      "id": "casa3",
+      "name": "Casa 3",
+      "color": "#fbbf24"
+    },
+    {
+      "id": "casa4",
+      "name": "Casa 4",
+      "color": "#34d399"
+    }
+  ],
+  "desired": {
+    "casa1": {
+      "mode": "manual",
+      "fan": false,
+      "threshold": 29.5,
+      "version": 42
+    },
+    "casa2": {
+      "mode": "auto",
+      "fan": false,
+      "threshold": 23.5,
+      "version": 3
+    },
+    "casa3": {
+      "mode": "auto",
+      "fan": false,
+      "threshold": 25.5,
+      "version": 4
+    },
+    "casa4": {
+      "mode": "auto",
+      "fan": false,
+      "threshold": 15,
+      "version": 6
+    }
+  }
+}

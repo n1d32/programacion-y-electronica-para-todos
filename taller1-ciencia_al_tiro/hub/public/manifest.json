@@ -1,0 +1,10 @@
+{
+  "name": "Casa Sustentable · panel del taller",
+  "short_name": "Casas",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#667eea",
+  "theme_color": "#667eea",
+  "description": "Panel del hub para ver y controlar las 4 casas del taller."
+}

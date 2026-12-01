@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#667eea">
+  <title>Casa Sustentable · panel del taller</title>
+  <link rel="manifest" href="/manifest.json">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="banner" class="banner" role="alert" hidden>
+    <strong>Sin conexión con el hub.</strong>
+    <span>Reintentando… mientras tanto cada casa sigue regulando sola.</span>
+  </div>
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand__icon" aria-hidden="true">🏠</span>
+      <div>
+        <h1 id="hub-name">Casa Sustentable</h1>
+        <p id="hub-sub" class="brand__sub">esperando datos del hub…</p>
+      </div>
+    </div>
+    <div class="topbar__tools">
+      <span id="link-state" class="pill"><i class="dot"></i><span data-field="link">conectando…</span></span>
+      <span id="online-count" class="pill">0/0 en línea</span>
+      <a class="btn btn--ghost" href="/api/log.csv" download>Historial CSV</a>
+    </div>
+  </header>
+
+  <main class="page">
+    <section id="grid" class="grid" aria-label="Casas del taller"></section>
+
+    <section class="log" aria-label="Bitácora">
+      <h2 class="log__title">Bitácora del taller</h2>
+      <ol id="log-list" class="log__list"></ol>
+      <p id="log-empty" class="log__empty">Todavía no hay novedades. Cambia un modo o un umbral y aparecerá aquí.</p>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
