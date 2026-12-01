@@ -34,9 +34,9 @@ const int lm35_pin = 32;          // ADC1_CH6 · nunca en GPIO14 (ADC2 muere con
 // ── ACTUADORES ────────────────────────────────────────────
 const int fan_pin  = 4;
 const int led_pin  = 2;
-const int ledR_pin = 35;
-const int ledG_pin = 33;
-const int ledB_pin = 25;
+const int ledR_pin = 26;
+const int ledG_pin = 25;
+const int ledB_pin = 33;
 
 const int RGB_ON  = LOW;    // LED RGB de ánodo común
 const int RGB_OFF = HIGH;

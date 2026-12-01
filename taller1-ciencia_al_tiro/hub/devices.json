@@ -27,14 +27,14 @@
     "casa1": {
       "mode": "manual",
       "fan": false,
-      "threshold": 19,
-      "version": 49
+      "threshold": 20,
+      "version": 72
     },
     "casa2": {
       "mode": "auto",
       "fan": false,
-      "threshold": 23.5,
-      "version": 3
+      "threshold": 18.5,
+      "version": 24
     },
     "casa3": {
       "mode": "auto",
@@ -46,7 +46,7 @@
       "mode": "auto",
       "fan": false,
       "threshold": 15,
-      "version": 6
+      "version": 8
     }
   }
 }
