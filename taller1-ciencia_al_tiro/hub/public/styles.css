@@ -62,7 +62,7 @@ button{font:inherit;color:inherit}
 .temp__unit{font-size:1.15rem;font-weight:700;color:var(--muted)}
 .temp__label{font-size:.8rem;font-weight:700;text-align:right;color:var(--muted);max-width:46%}
 .card[data-tone="cold"] .temp__label{color:var(--ok)}
-.card[data-tone="warm"] .temp__label{color:#2563eb}
+.card[data-tone="warm"] .temp__label{color:var(--warn)}   /* templado = amarillo, como el LED */
 .card[data-tone="hot"] .temp__label{color:var(--bad)}
 .card[data-tone="hot"] .temp__value{color:var(--bad)}
 .card[data-tone="none"] .temp__value{color:#b6bece}
@@ -84,14 +84,11 @@ button{font:inherit;color:inherit}
 @keyframes spin{to{transform:rotate(360deg)}}
 
 .controls{display:flex;flex-direction:column;gap:10px}
-.segmented{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#eef1f9;padding:5px;border-radius:14px}
-.segmented button{border:0;background:transparent;border-radius:10px;padding:10px 8px;font-weight:800;font-size:.85rem;color:var(--muted);cursor:pointer;transition:background .15s ease,color .15s ease,box-shadow .15s ease}
+.segmented{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;background:#eef1f9;padding:5px;border-radius:14px}
+.segmented button{border:0;background:transparent;border-radius:10px;padding:10px 6px;font-weight:800;font-size:.82rem;color:var(--muted);cursor:pointer;transition:background .15s ease,color .15s ease,box-shadow .15s ease}
 .segmented button[aria-pressed="true"]{background:#fff;color:var(--accent-dark);box-shadow:0 2px 8px rgba(23,26,60,.14)}
-.fanbtns{display:grid;grid-template-columns:1fr 1fr;gap:8px}
-.fanbtns button{border:1px solid var(--line);background:#fff;border-radius:12px;padding:11px 8px;font-weight:700;font-size:.84rem;color:var(--muted);cursor:pointer;transition:background .15s ease,border-color .15s ease,color .15s ease}
-.fanbtns button:hover{border-color:#c9d2ea}
-.fanbtns button[data-value="1"].is-active{background:#e8f5ee;border-color:#86dcae;color:#0f7a45}
-.fanbtns button[data-value="0"].is-active{background:#fdecec;border-color:#f4b6b6;color:#a01f1f}
+.segmented button[data-value="on"][aria-pressed="true"]{color:#0f7a45}
+.segmented button[data-value="off"][aria-pressed="true"]{color:#a01f1f}
 .threshold{display:block;font-size:.79rem;font-weight:700;color:var(--muted)}
 .threshold b{color:var(--ink);font-variant-numeric:tabular-nums}
 .threshold input[type="range"]{width:100%;margin-top:4px;height:30px;accent-color:var(--accent);cursor:pointer}
@@ -107,5 +104,5 @@ button{font:inherit;color:inherit}
 .log__list li{display:flex;gap:10px;font-size:.82rem;line-height:1.3}
 .log__list time{flex:0 0 62px;font-variant-numeric:tabular-nums;opacity:.75}
 .log__empty{font-size:.82rem;opacity:.82;margin-top:8px}
-@media (hover:none){.fanbtns button,.segmented button{min-height:46px}}
+@media (hover:none){.segmented button{min-height:46px}}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}

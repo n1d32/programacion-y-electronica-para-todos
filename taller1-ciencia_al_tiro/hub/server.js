@@ -6,7 +6,7 @@
  * deseado. El hub sirve el panel a las tablets y les empuja los cambios.
  *
  *   ESP32 ──POST /api/dev/<id>/telemetry──► hub ──SSE──► tablets
- *         ◄──── mode/fan/thr/ver ─────────┘
+ *         ◄──── fan/thr/ver ──────────────┘
  *
  * Uso:
  *   node server.js          → http://0.0.0.0:8080
@@ -24,8 +24,10 @@ const path = require("node:path");
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "0.0.0.0";
 const OFFLINE_MS = 5000;
-const MIN_THRESHOLD = 15;
-const MAX_THRESHOLD = 35;
+const MIN_THRESHOLD = 10;
+const MAX_THRESHOLD = 50;
+const FAN_MODES = ["auto", "on", "off"];
+const FAN_LABEL = { auto: "automático", on: "encendido", off: "apagado" };
 
 const PUBLIC_DIR = path.join(__dirname, "public");
 const CONFIG_PATH = path.join(__dirname, "devices.json");
@@ -73,8 +75,7 @@ for (const entry of deviceList) {
     lastSeen: 0,
     telemetry: null,
     desired: {
-      mode: saved.mode === "manual" ? "manual" : "auto",
-      fan: saved.fan === true,
+      fan: FAN_MODES.includes(saved.fan) ? saved.fan : "auto",
       threshold: Number.isFinite(Number(saved.threshold)) ? Number(saved.threshold) : thresholdDefault,
       version: Number.isFinite(Number(saved.version)) ? Number(saved.version) : 1,
     },
@@ -143,9 +144,8 @@ function snapshot() {
       online: device.online,
       lastSeen: device.lastSeen || null,
       temperature: t ? t.temperature : null,
-      valid: t ? t.valid : false,
-      fan: t ? t.fan : false,
-      mode: device.desired.mode,
+      fan: t ? t.fan : false,          // estado real que reporta la casa
+      fanMode: device.desired.fan,     // orden del panel: auto | on | off
       threshold: device.desired.threshold,
       version: device.desired.version,
       appliedVersion: t ? t.appliedVersion : 0,
@@ -222,7 +222,6 @@ async function handleTelemetry(req, res, id) {
   device.lastSeen = Date.now();
   device.telemetry = {
     temperature: Number.isFinite(temperature) ? Math.round(temperature * 10) / 10 : null,
-    valid: Number.isFinite(temperature) && (form.get("valid") === null || toBool(form.get("valid"))),
     fan: toBool(form.get("fan")),
     appliedVersion: Number.parseInt(form.get("ver"), 10) || 0,
   };
@@ -236,7 +235,7 @@ async function handleTelemetry(req, res, id) {
     res,
     200,
     "text/plain; charset=utf-8",
-    `mode=${desired.mode}\nfan=${desired.fan ? 1 : 0}\nthr=${desired.threshold.toFixed(1)}\nver=${desired.version}\n`,
+    `fan=${desired.fan}\nthr=${desired.threshold.toFixed(1)}\nver=${desired.version}\n`,
   );
 }
 
@@ -263,25 +262,14 @@ async function handleState(req, res, id) {
 
   const changes = [];
 
-  if (payload.mode !== undefined) {
-    const mode = String(payload.mode).toLowerCase();
-    if (mode !== "auto" && mode !== "manual") {
-      sendJson(res, 400, { error: "mode debe ser auto o manual" });
+  if (payload.fan !== undefined) {
+    const fanMode = String(payload.fan).toLowerCase();
+    if (!FAN_MODES.includes(fanMode)) {
+      sendJson(res, 400, { error: `fan debe ser ${FAN_MODES.join(", ")}` });
       return;
     }
-    if (device.desired.mode !== mode) changes.push(`modo ${mode}`);
-    device.desired.mode = mode;
-  }
-
-  if (payload.fan !== undefined) {
-    const fan = toBool(payload.fan);
-    if (device.desired.fan !== fan) changes.push(`ventilador ${fan ? "ON" : "off"}`);
-    device.desired.fan = fan;
-    // Tocar el ventilador implica modo manual (misma regla que el firmware).
-    if (payload.mode === undefined && device.desired.mode !== "manual") {
-      changes.push("modo manual");
-      device.desired.mode = "manual";
-    }
+    if (device.desired.fan !== fanMode) changes.push(`ventilador ${FAN_LABEL[fanMode]}`);
+    device.desired.fan = fanMode;
   }
 
   if (payload.threshold !== undefined) {

@@ -6,13 +6,14 @@
  *   LM35 ──► ESP32 ──► ventilador + LED RGB
  *               │
  *               └─ cada segundo ──POST──► hub (Node) ──► tablets
- *                          ◄── mode/fan/thr/ver ──┘
+ *                          ◄── fan/thr/ver ──┘
  *
  * Solo necesita la URL del hub (una dirección para las 4 casas) y su
  * DEVICE_ID (casa1, casa2, …). Si el hub se cae, sigue regulando solo.
  *
- * Cableado (igual que la sesión 2): LM35 en GPIO34, ventilador en GPIO4,
- * LED RGB en 32/33/25 (ánodo común), LED de estado en GPIO2.
+ * Cableado (el que está funcionando en las placas): LM35 en GPIO32,
+ * ventilador en GPIO4, LED RGB en R=26 G=25 B=33 (ánodo común) y LED de
+ * estado en GPIO2. GPIO34/35/36/39 son solo entrada: no sirven para el RGB.
  */
 
 #include <WiFi.h>
@@ -25,11 +26,11 @@
 #endif
 
 #ifndef DEVICE_ID
-  #define DEVICE_ID "casa"
+  #error "Falta DEVICE_ID en hub_config.h: casa1, casa2, casa3 o casa4 (igual que devices.json)"
 #endif
 
 // ── SENSOR (LM35) ─────────────────────────────────────────
-const int lm35_pin = 32;          // ADC1_CH6 · nunca en GPIO14 (ADC2 muere con WiFi)
+const int lm35_pin = 32;          // ADC1_CH4 · nunca en GPIO14 (ADC2 muere con WiFi)
 
 // ── ACTUADORES ────────────────────────────────────────────
 const int fan_pin  = 4;
@@ -42,48 +43,36 @@ const int RGB_ON  = LOW;    // LED RGB de ánodo común
 const int RGB_OFF = HIGH;
 
 // ── PROCESAMIENTO ─────────────────────────────────────────
-const float TEMP_OFFSET_C = 0.0;
 const float FILTER_ALPHA  = 0.15;
-const float HYSTERESIS_C  = 1.0;
-const float MIN_THRESHOLD = 15.0;
-const float MAX_THRESHOLD = 35.0;
+const float HYSTERESIS_C  = 1.0;   // histéresis del ventilador: no se apaga de golpe
+const float WARM_BAND_C   = 3.0;   // franja templada (amarillo): umbral − 3 °C
+const float MIN_THRESHOLD = 10.0;
+const float MAX_THRESHOLD = 50.0;
 
 const unsigned long SAMPLE_INTERVAL_MS = 50;
 const unsigned long REPORT_INTERVAL_MS = 1000;
 
 // ── ESTADO ────────────────────────────────────────────────
+// Orden del panel: 0 = automático por umbral · 1 = encendido a mano · 2 = apagado a mano
+enum FanMode { FAN_AUTO, FAN_ON, FAN_OFF };
+
 float temperatureC  = NAN;
 float thresholdC    = 24.0;
 bool  sensorValid   = false;
 bool  fanOn         = false;
-bool  autoMode      = true;
-bool  manualFanOn   = false;
+FanMode fanMode     = FAN_AUTO;
 long  appliedVersion = 0;
 
 unsigned long lastSampleMs = 0;
 unsigned long lastReportMs = 0;
 
 // ── SENSING ───────────────────────────────────────────────
-float readSensorMillivolts() {
-#if defined(ESP_ARDUINO_VERSION_MAJOR) && ESP_ARDUINO_VERSION_MAJOR >= 2
-  return analogReadMilliVolts(lm35_pin);
-#else
-  return analogRead(lm35_pin) * (3300.0 / 4095.0);
-#endif
-}
-
-void setRGB(bool red, bool green, bool blue) {
-  digitalWrite(ledR_pin, red   ? RGB_ON : RGB_OFF);
-  digitalWrite(ledG_pin, green ? RGB_ON : RGB_OFF);
-  digitalWrite(ledB_pin, blue  ? RGB_ON : RGB_OFF);
-}
-
 void sampleTemperature() {
-  float mv = readSensorMillivolts();
+  float mv = analogReadMilliVolts(lm35_pin);   // el core ya calibra el ADC
   sensorValid = (mv > 20.0 && mv < 1500.0);
   if (!sensorValid) return;
 
-  float reading = (mv / 10.0) + TEMP_OFFSET_C;
+  float reading = mv / 10.0;                   // LM35: 10 mV = 1 °C
   if (isnan(temperatureC)) {
     temperatureC = reading;
   } else {
@@ -92,50 +81,59 @@ void sampleTemperature() {
 }
 
 // ── ACTUATORS ─────────────────────────────────────────────
+void setRGB(bool red, bool green, bool blue) {
+  digitalWrite(ledR_pin, red   ? RGB_ON : RGB_OFF);
+  digitalWrite(ledG_pin, green ? RGB_ON : RGB_OFF);
+  digitalWrite(ledB_pin, blue  ? RGB_ON : RGB_OFF);
+}
+
 void updateOutputs() {
-  if (autoMode) {
-    if (sensorValid) {
-      if (!fanOn && temperatureC >= thresholdC) {
-        fanOn = true;
-      } else if (fanOn && temperatureC <= thresholdC - HYSTERESIS_C) {
-        fanOn = false;
-      }
-    } else {
-      fanOn = false;
-    }
+  if (fanMode == FAN_ON) {
+    fanOn = true;                                    // lo pidió el panel
+  } else if (fanMode == FAN_OFF) {
+    fanOn = false;                                   // lo pidió el panel
+  } else if (!sensorValid) {
+    fanOn = false;                                   // sin sensor no regulamos
+  } else if (fanOn) {
+    fanOn = temperatureC > thresholdC - HYSTERESIS_C; // sigue hasta enfriar
   } else {
-    fanOn = manualFanOn;
+    fanOn = temperatureC >= thresholdC;               // automático por umbral
   }
 
   digitalWrite(fan_pin, fanOn ? HIGH : LOW);
   digitalWrite(led_pin, fanOn ? HIGH : LOW);
 
-  // verde = fresco · azul = templado · rojo = sobre el umbral
+  // verde = fresco · amarillo = templado · rojo = sobre el umbral
   if (!sensorValid) {
     setRGB(false, false, false);
   } else if (temperatureC >= thresholdC) {
-    setRGB(true, false, false);
-  } else if (temperatureC >= thresholdC - 2.0) {
-    setRGB(false, false, true);
+    setRGB(true, false, false);                        // rojo
+  } else if (temperatureC >= thresholdC - WARM_BAND_C) {
+    setRGB(true, true, false);                         // amarillo = rojo + verde
   } else {
-    setRGB(false, true, false);
+    setRGB(false, true, false);                        // verde
   }
 }
 
 // ── CANAL CON EL HUB ──────────────────────────────────────
-void applyDesired(int version, bool manual, bool desiredFan, float desiredThreshold) {
+const char *fanModeName(int mode) {
+  if (mode == FAN_ON)  return "on";
+  if (mode == FAN_OFF) return "off";
+  return "auto";
+}
+
+void applyDesired(int version, int desiredFanMode, float desiredThreshold) {
   if (version <= appliedVersion) return;   // ya aplicamos esa versión
 
   appliedVersion = version;
-  autoMode = !manual;
+  fanMode = (FanMode)desiredFanMode;
   thresholdC = constrain(desiredThreshold, MIN_THRESHOLD, MAX_THRESHOLD);
-  if (!autoMode) manualFanOn = desiredFan;
 
   updateOutputs();
   Serial.print("Hub -> ver=");
   Serial.print(version);
   Serial.print("  modo=");
-  Serial.print(autoMode ? "auto" : "manual");
+  Serial.print(fanModeName(fanMode));
   Serial.print("  fan=");
   Serial.print(fanOn ? "ON" : "off");
   Serial.print("  umbral=");
@@ -143,7 +141,7 @@ void applyDesired(int version, bool manual, bool desiredFan, float desiredThresh
   Serial.println(" C");
 }
 
-// Envía el estado y aplica la respuesta del hub: mode / fan / thr / ver.
+// Envía el estado y aplica la respuesta del hub: fan / thr / ver.
 void reportToHub() {
   if (WiFi.status() != WL_CONNECTED) return;
 
@@ -157,12 +155,8 @@ void reportToHub() {
 
   String body = "t=";
   body += sensorValid ? String(temperatureC, 1) : String("");
-  body += "&valid=";
-  body += sensorValid ? "1" : "0";
   body += "&fan=";
   body += fanOn ? "1" : "0";
-  body += "&mode=";
-  body += autoMode ? "auto" : "manual";
   body += "&ver=";
   body += String(appliedVersion);
 
@@ -170,7 +164,6 @@ void reportToHub() {
   if (code == 200) {
     String reply = http.getString();
     int version = -1;
-    int manual  = -1;
     int fan     = -1;
     float thr   = NAN;
 
@@ -185,15 +178,18 @@ void reportToHub() {
         String key = line.substring(0, eq);
         String value = line.substring(eq + 1);
         if (key == "ver") version = value.toInt();
-        else if (key == "mode") manual = (value == "manual") ? 1 : 0;
-        else if (key == "fan") fan = value.toInt();
+        else if (key == "fan") {
+          if (value == "on") fan = FAN_ON;
+          else if (value == "off") fan = FAN_OFF;
+          else if (value == "auto") fan = FAN_AUTO;
+        }
         else if (key == "thr") thr = value.toFloat();
       }
       start = end + 1;
     }
 
-    if (version >= 0 && manual >= 0 && fan >= 0 && !isnan(thr)) {
-      applyDesired(version, manual == 1, fan == 1, thr);
+    if (version >= 0 && fan >= 0 && !isnan(thr)) {
+      applyDesired(version, fan, thr);
     }
   } else if (code > 0) {
     Serial.print("El hub respondió ");

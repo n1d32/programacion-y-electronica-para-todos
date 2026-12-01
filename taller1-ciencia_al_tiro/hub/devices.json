@@ -25,16 +25,16 @@
   ],
   "desired": {
     "casa1": {
-      "mode": "manual",
+      "mode": "auto",
       "fan": false,
-      "threshold": 20,
-      "version": 72
+      "threshold": 24,
+      "version": 130
     },
     "casa2": {
       "mode": "auto",
       "fan": false,
-      "threshold": 18.5,
-      "version": 24
+      "threshold": 30.5,
+      "version": 61
     },
     "casa3": {
       "mode": "auto",

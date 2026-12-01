@@ -1,8 +1,17 @@
 /* Panel del hub — sin frameworks. Recibe el estado por SSE y manda órdenes por POST. */
 "use strict";
 (function () {
-  const MIN_T = 15;
-  const MAX_T = 35;
+  const MIN_T = 10;      // rango del deslizador (igual que MIN_THRESHOLD del hub)
+  const MAX_T = 50;
+  const WARM_BAND = 3;   // franja templada: umbral − 3 °C (igual que el firmware)
+  const DEFAULT_T = 24;
+
+  const FAN_MODES = [
+    { value: "auto", label: "Automático" },
+    { value: "on", label: "Encender" },
+    { value: "off", label: "Apagar" },
+  ];
+  const FAN_SUB = { auto: "automático por umbral", on: "encendido a mano", off: "apagado a mano" };
 
   const $ = (selector, root = document) => root.querySelector(selector);
 
@@ -82,28 +91,25 @@
           <div class="gauge__fill" data-field="fill"></div>
           <div class="gauge__mark" data-field="mark"></div>
         </div>
-        <div class="gauge__scale" aria-hidden="true"><span>15 °C</span><span>35 °C</span></div>
+        <div class="gauge__scale" aria-hidden="true"><span>${MIN_T} °C</span><span>${MAX_T} °C</span></div>
         <div class="fan" data-field="fan">
           <div class="fan__rotor" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
           <p class="fan__copy">
             <span data-field="fancopy">Ventilador apagado</span>
-            <small data-field="fansub">modo automático</small>
+            <small data-field="fansub">automático por umbral</small>
           </p>
         </div>
         <div class="controls">
-          <div class="segmented" role="group" aria-label="Modo de control">
-            <button type="button" data-action="mode" data-value="auto">Automático</button>
-            <button type="button" data-action="mode" data-value="manual">Manual</button>
-          </div>
-          <div class="fanbtns">
-            <button type="button" data-action="fan" data-value="1">Encender</button>
-            <button type="button" data-action="fan" data-value="0">Apagar</button>
+          <div class="segmented" role="group" aria-label="Ventilador">
+            ${FAN_MODES.map(
+              (mode) => `<button type="button" data-action="fan" data-value="${mode.value}">${mode.label}</button>`,
+            ).join("")}
           </div>
           <label class="threshold">
-            <span>Umbral <b data-field="thr">24.0 °C</b></span>
-            <input type="range" min="${MIN_T}" max="${MAX_T}" step="0.5" value="24" data-action="threshold" aria-label="Umbral de temperatura">
+            <span>Umbral <b data-field="thr">${DEFAULT_T.toFixed(1)} °C</b></span>
+            <input type="range" min="${MIN_T}" max="${MAX_T}" step="0.5" value="${DEFAULT_T}" data-action="threshold" aria-label="Umbral de temperatura">
           </label>
-          <p class="hint" data-field="hint">En automático el ventilador se enciende solo al pasar el umbral.</p>
+          <p class="hint">Automático: se enciende al pasar el umbral. Encender y Apagar lo fuerzan a mano.</p>
         </div>
         <footer class="card__foot">
           <span class="sync" data-field="sync">—</span>
@@ -114,13 +120,9 @@
 
   function bindCard(card, id) {
     card.addEventListener("click", (event) => {
-      const button = event.target.closest("button[data-action]");
+      const button = event.target.closest('button[data-action="fan"]');
       if (!button) return;
-      if (button.dataset.action === "mode") {
-        sendOrder(id, { mode: button.dataset.value });
-      } else if (button.dataset.action === "fan") {
-        sendOrder(id, { fan: button.dataset.value === "1" });
-      }
+      sendOrder(id, { fan: button.dataset.value });
     });
 
     const slider = card.querySelector('input[data-action="threshold"]');
@@ -137,7 +139,7 @@
   function toneOf(temperature, threshold) {
     if (temperature == null) return "none";
     if (temperature >= threshold) return "hot";
-    if (temperature >= threshold - 2) return "warm";
+    if (temperature >= threshold - WARM_BAND) return "warm";
     return "cold";
   }
 
@@ -145,7 +147,7 @@
     if (temperature == null) return online ? "leyendo el sensor…" : "sin datos";
     if (!online) return "última lectura";
     if (temperature >= threshold) return "sobre el umbral · enfriando";
-    if (temperature >= threshold - 2) return "templado";
+    if (temperature >= threshold - WARM_BAND) return "templado";
     return "fresco";
   }
 
@@ -155,7 +157,8 @@
 
     const online = Boolean(device.online);
     const temperature = typeof device.temperature === "number" ? device.temperature : null;
-    const threshold = Number.isFinite(device.threshold) ? device.threshold : 24;
+    const threshold = Number.isFinite(device.threshold) ? device.threshold : DEFAULT_T;
+    const fanMode = FAN_SUB[device.fanMode] ? device.fanMode : "auto";
     const age = ageOf(device);
 
     card.style.setProperty("--accent", device.color || "#667eea");
@@ -172,27 +175,15 @@
 
     card.querySelector('[data-field="fan"]').classList.toggle("is-on", Boolean(device.fan));
     setField(card, "fancopy", device.fan ? "Ventilador encendido" : "Ventilador apagado");
-    setField(card, "fansub", !online ? "sin conexión" : device.mode === "auto" ? "modo automático" : "modo manual");
+    setField(card, "fansub", online ? FAN_SUB[fanMode] : "sin conexión");
 
-    card.querySelectorAll('[data-action="mode"]').forEach((button) => {
-      button.setAttribute("aria-pressed", String(button.dataset.value === device.mode));
-    });
-    card.querySelectorAll('[data-action="fan"]').forEach((button) => {
-      const wantsOn = button.dataset.value === "1";
-      button.classList.toggle("is-active", device.mode === "manual" && Boolean(device.fan) === wantsOn);
+    card.querySelectorAll('button[data-action="fan"]').forEach((button) => {
+      button.setAttribute("aria-pressed", String(button.dataset.value === fanMode));
     });
 
     setField(card, "thr", `${threshold.toFixed(1)} °C`);
     const slider = card.querySelector('input[data-action="threshold"]');
     if (document.activeElement !== slider) slider.value = String(threshold);
-
-    setField(
-      card,
-      "hint",
-      device.mode === "auto"
-        ? "En automático el ventilador se enciende solo al pasar el umbral."
-        : "En manual el ventilador obedece a estos botones; el umbral queda de referencia.",
-    );
 
     const sync = card.querySelector('[data-field="sync"]');
     let text = "aplicado ✓";
@@ -289,10 +280,10 @@
     els.logEmpty.hidden = true;
   }
 
-  function setLink(mode) {
-    if (state.link === mode) return;
-    state.link = mode;
-    const ok = mode === "ok";
+  function setLink(next) {
+    if (state.link === next) return;
+    state.link = next;
+    const ok = next === "ok";
     els.linkState.classList.toggle("is-ok", ok);
     els.linkState.classList.toggle("is-warn", !ok);
     const label = els.linkState.querySelector('[data-field="link"]');

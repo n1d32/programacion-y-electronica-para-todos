@@ -19,7 +19,7 @@ const devices = Array.from({ length: COUNT }, (_, index) => ({
   temp: 21.5 + index * 0.7,
   target: 27.5 + (index % 2) * 1.5,
   fan: false,
-  mode: "auto",
+  fanMode: "auto",
   threshold: 24.0,
   applied: 0,
 }));
@@ -31,9 +31,14 @@ function step(device, dt) {
   device.temp += (Math.random() - 0.5) * 0.12;
   device.temp = Math.max(12, Math.min(38, device.temp));
 
-  if (device.mode === "auto") {
-    if (!device.fan && device.temp >= device.threshold) device.fan = true;
-    else if (device.fan && device.temp <= device.threshold - HYSTERESIS) device.fan = false;
+  if (device.fanMode === "on") {
+    device.fan = true;
+  } else if (device.fanMode === "off") {
+    device.fan = false;
+  } else if (!device.fan && device.temp >= device.threshold) {
+    device.fan = true;
+  } else if (device.fan && device.temp <= device.threshold - HYSTERESIS) {
+    device.fan = false;
   }
 }
 
@@ -51,14 +56,12 @@ function applyDesired(device, reply) {
   if (!Number.isFinite(version) || version === device.applied) return;
   device.applied = version;
 
-  const mode = reply.mode === "manual" ? "manual" : "auto";
-  const fan = reply.fan === "1";
+  const fanMode = ["auto", "on", "off"].includes(reply.fan) ? reply.fan : "auto";
   const threshold = Number.parseFloat(reply.thr);
   if (Number.isFinite(threshold)) device.threshold = threshold;
 
-  device.mode = mode;
-  if (mode === "manual") device.fan = fan;
-  console.log(`[${device.id}] ver=${version} · ${mode} · fan=${device.fan ? "ON" : "off"} · umbral=${device.threshold} C`);
+  device.fanMode = fanMode;
+  console.log(`[${device.id}] ver=${version} · ventilador=${fanMode} · fan=${device.fan ? "ON" : "off"} · umbral=${device.threshold} C`);
 }
 
 async function tick(device, dt) {
@@ -66,7 +69,6 @@ async function tick(device, dt) {
   const body = new URLSearchParams({
     t: device.temp.toFixed(1),
     fan: device.fan ? "1" : "0",
-    mode: device.mode,
     ver: String(device.applied),
   });
 

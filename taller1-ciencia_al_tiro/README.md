@@ -8,7 +8,7 @@ proceso Node que corre en el notebook) y el hub sirve el panel a las tablets.
   LM35 ──► ESP32 ──► ventilador + LED RGB
               │
               └── POST /api/dev/<id>/telemetry ──►  HUB (Node)  ──►  tablets
-                        ◄── mode / fan / thr / ver ──┘
+                        ◄── fan / thr / ver ──┘
 ```
 
 Una sola dirección para todo el aula, sin IPs por grupo. Si el hub se cae, cada
@@ -64,10 +64,11 @@ Opciones del simulador:
 ## El panel
 
 - Una tarjeta por casa con termómetro, ventilador animado y hace cuánto reportó.
-- Color de estado como el LED RGB de la maqueta: verde = fresco, azul = templado,
-  rojo = sobre el umbral; el marcador de la barra indica dónde está el umbral.
-- Controles por casa: **Automático/Manual**, **Encender/Apagar** el ventilador y
-  **umbral** (15–35 °C).
+- Color de estado como el LED RGB de la maqueta: verde = fresco, **amarillo** =
+  templado (los 3 °C antes del umbral), rojo = sobre el umbral; el marcador de la
+  barra indica dónde está el umbral.
+- Controles por casa: **Automático / Encender / Apagar** el ventilador y
+  **umbral** (10–50 °C).
 - Bitácora del taller: quién cambió qué y cuándo una casa se conecta o se cae.
   Botón **Historial CSV** para bajar los datos al final.
 - Los cambios aparecen al instante en todas las tablets (SSE).
@@ -85,23 +86,27 @@ La casa hace `POST /api/dev/<id>/telemetry` cada segundo con:
 | Campo | Ejemplo | Significado |
 |---|---|---|
 | `t` | `26.4` | temperatura en °C (vacío si el sensor falla) |
-| `valid` | `1` | `0` = sensor desconectado o fuera de rango |
-| `fan` | `0` | estado real del ventilador |
-| `mode` | `auto` | modo en el que está la casa |
+| `fan` | `0` | estado **real** del ventilador |
 | `ver` | `3` | última versión del estado deseado que aplicó |
 
 El hub responde con el estado deseado (texto plano):
 
 ```
-mode=auto
-fan=0
+fan=auto
 thr=24.0
 ver=3
 ```
 
+`fan` es la orden del panel y tiene tres valores: `auto` (se enciende al pasar el
+umbral), `on` (encendido a mano) y `off` (apagado a mano). El panel muestra la
+orden elegida y, al lado, lo que la casa está haciendo de verdad.
+
 `ver` es la confirmación: cada cambio del panel sube la versión, y el panel
-muestra **aplicando…** hasta que la casa reporta el mismo número. Tocar el
-ventilador desde el panel implica pasar a `manual` (misma regla en el firmware).
+muestra **aplicando…** hasta que la casa reporta el mismo número.
+
+> ⚠️ Si actualizas este proyecto con placas ya flasheadas, **vuelve a subir el
+> firmware de las 4 casas**: el protocolo anterior llevaba un campo `mode` que ya
+> no existe, y una placa con el firmware viejo no aplica las órdenes nuevas.
 
 ## Firmware de la casa
 
@@ -205,7 +210,7 @@ fallido.** La verificación que siempre funciona es el hub:
 ```bash
 curl -s localhost:8080/api/devices | head -c 200
 # {"now":...,"online":1,"total":4,"devices":[{"id":"casa1",...,"online":true,
-#  "temperature":24.1,"valid":true,...
+#  "temperature":24.1,"fan":false,"fanMode":"auto",...
 ```
 
 ### Flashear la segunda casa
@@ -223,9 +228,25 @@ curl -s localhost:8080/api/devices | head -c 200
 Si dos placas quedan con el mismo `DEVICE_ID`, la tarjeta del panel parpadea
 entre *en línea* y *sin conexión*: cada reporte pisa al de la otra.
 
-Cableado (igual que la sesión 2): LM35 en **GPIO34** (nunca GPIO14, que es ADC2
-y muere con WiFi), ventilador en GPIO4 (vía transistor), LED RGB en 32/33/25
-(ánodo común) y LED de estado en GPIO2.
+### Cableado de la casa
+
+Son los pines que están funcionando hoy en las placas:
+
+| Componente | GPIO | Nota |
+|---|---|---|
+| LM35 (señal) | **32** | ADC1_CH4 · nunca GPIO14, que es ADC2 y muere con WiFi |
+| Ventilador | **4** | a través del transistor |
+| LED RGB rojo | **26** | ánodo común (`RGB_ON = LOW`) |
+| LED RGB verde | **25** | |
+| LED RGB azul | **33** | ya no se usa: el estado templado ahora es amarillo |
+| LED de estado | **2** | se enciende junto con el ventilador |
+
+El LED RGB cuenta el estado con tres colores: **verde** = fresco,
+**amarillo** (rojo + verde) = templado, es decir los 3 °C antes del umbral, y
+**rojo** = sobre el umbral. Si el sensor no da lectura, queda apagado.
+
+⚠️ GPIO34, 35, 36 y 39 son **solo entrada**: no sirven para el LED RGB (por eso
+una versión anterior dejó el rojo muerto).
 
 ## API del hub
 
@@ -233,7 +254,7 @@ y muere con WiFi), ventilador en GPIO4 (vía transistor), LED RGB en 32/33/25
 |---|---|---|
 | POST | `/api/dev/<id>/telemetry` | la casa reporta y recibe el estado deseado |
 | GET | `/api/devices` | estado completo del aula |
-| POST | `/api/devices/<id>/state` | cambia `mode`, `fan` y/o `threshold` |
+| POST | `/api/devices/<id>/state` | cambia `fan` (`auto`/`on`/`off`) y/o `threshold` |
 | GET | `/api/events` | stream SSE para las tablets |
 | GET | `/api/health` | `{ok, online, total}` |
 | GET | `/api/log.csv` | descarga el historial |
@@ -241,7 +262,8 @@ y muere con WiFi), ventilador en GPIO4 (vía transistor), LED RGB en 32/33/25
 ```bash
 curl -s localhost:8080/api/health
 curl -s -X POST localhost:8080/api/devices/casa1/state -d 'threshold=22.5'
-curl -s -X POST localhost:8080/api/devices/casa1/state -d 'fan=1'   # pasa a manual
+curl -s -X POST localhost:8080/api/devices/casa1/state -d 'fan=on'    # encender a mano
+curl -s -X POST localhost:8080/api/devices/casa1/state -d 'fan=auto'  # volver al umbral
 ```
 
 ## Historial
@@ -269,5 +291,6 @@ y el contenido de `desired` en `hub/devices.json`.
 | `listen tcp 127.0.0.1:0: listen: operation not permitted` | monitor del snap (confinado): usar el binario de `~/.local/bin` |
 | Compila con la versión 2.0.6 y falla | el snap tiene su propio `packages/`: `which arduino-cli` antes de todo |
 | Cambio queda en "aplicando…" | la placa está apagada o sin WiFi; se aplica al reconectar |
-| Temperatura en 0 o rara | LM35 en otra entrada o GND flojo; GPIO14 no sirve con WiFi |
+| Cambio queda en "aplicando…" justo después de actualizar el proyecto | la placa tiene el firmware viejo: reflashear las 4 casas y reiniciar el hub |
+| Temperatura en 0 o rara | LM35 en otro pin (va en **GPIO32**) o GND flojo; GPIO14 no sirve con WiFi |
 | Puerto ocupado | `PORT=8090 node server.js` |
