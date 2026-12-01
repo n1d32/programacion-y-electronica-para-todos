@@ -5,6 +5,7 @@
 
 # WiFi configuration (sensitive data)
 wifi_config.h
+hub_config.h
 
 # Arduino IDE build files
 *.elf
