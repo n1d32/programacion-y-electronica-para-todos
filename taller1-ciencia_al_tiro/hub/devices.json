@@ -25,14 +25,14 @@
   ],
   "desired": {
     "casa1": {
-      "fan": "off",
-      "threshold": 24,
-      "version": 138
+      "fan": "auto",
+      "threshold": 44.5,
+      "version": 153
     },
     "casa2": {
       "fan": "auto",
-      "threshold": 29,
-      "version": 101
+      "threshold": 28.5,
+      "version": 110
     },
     "casa3": {
       "fan": "auto",
