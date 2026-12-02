@@ -1,6 +1,6 @@
 {
   "hubName": "Taller Casa Sustentable",
-  "thresholdDefault": 24,
+  "humidityDefault": 60,
   "devices": [
     {
       "id": "casa1",
@@ -26,23 +26,23 @@
   "desired": {
     "casa1": {
       "fan": "auto",
-      "threshold": 44.5,
+      "humidity": 60,
       "version": 153
     },
     "casa2": {
       "fan": "auto",
-      "threshold": 28.5,
-      "version": 110
+      "humidity": 60,
+      "version": 138
     },
     "casa3": {
       "fan": "auto",
-      "threshold": 25.5,
+      "humidity": 60,
       "version": 4
     },
     "casa4": {
       "fan": "auto",
-      "threshold": 15,
-      "version": 8
+      "humidity": 60,
+      "version": 10
     }
   }
 }

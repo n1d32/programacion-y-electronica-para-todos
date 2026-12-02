@@ -1,17 +1,31 @@
 /* Panel del hub — sin frameworks. Recibe el estado por SSE y manda órdenes por POST. */
 "use strict";
 (function () {
-  const MIN_T = 10;      // rango del deslizador (igual que MIN_THRESHOLD del hub)
-  const MAX_T = 50;
-  const WARM_BAND = 3;   // franja templada: umbral − 3 °C (igual que el firmware)
-  const DEFAULT_T = 24;
+  // Escala del gauge: bulbo húmedo en °C.
+  const TW_SCALE_MIN = 10;
+  const TW_SCALE_MAX = 40;
+  const TW_CEILING = 35;   // Sherwood & Huber (2010): referencia teórica, nunca dispara nada
+  const WARN_BAND = 3;     // franja de aviso: límite − 3 °C (igual que el firmware)
+
+  // Humedad: rango del deslizador (igual que MIN/MAX_HUMIDITY del hub y del firmware).
+  const RH_MIN = 30;
+  const RH_MAX = 100;
+  const RH_STEP = 5;
+  const RH_DEFAULT = 60;
+
+  // Límite de compensabilidad: 25 °C en aire seco, 31 °C en aire saturado.
+  // Copia exacta de criticalTwC() del firmware (casa_hub.ino).
+  const TW_MIN_C = 25;
+  const TW_MAX_C = 31;
+  const RH_DRY = 20;
+  const RH_WET = 90;
 
   const FAN_MODES = [
     { value: "auto", label: "Automático" },
     { value: "on", label: "Encender" },
     { value: "off", label: "Apagar" },
   ];
-  const FAN_SUB = { auto: "automático por umbral", on: "encendido a mano", off: "apagado a mano" };
+  const FAN_SUB = { auto: "automático por Tw", on: "encendido a mano", off: "apagado a mano" };
 
   const $ = (selector, root = document) => root.querySelector(selector);
 
@@ -42,8 +56,19 @@
     });
   }
 
-  function pct(value) {
-    return Math.max(0, Math.min(100, ((value - MIN_T) / (MAX_T - MIN_T)) * 100));
+  function numOrNull(value) {
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  }
+
+  function pct(value, min = TW_SCALE_MIN, max = TW_SCALE_MAX) {
+    return Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
+  }
+
+  // Mismo cálculo que criticalTwC() en casa_hub.ino y mock_devices.js.
+  function criticalTw(humidity) {
+    const rh = Number.isFinite(humidity) ? humidity : RH_DEFAULT;
+    const limit = TW_MIN_C + ((TW_MAX_C - TW_MIN_C) * (rh - RH_DRY)) / (RH_WET - RH_DRY);
+    return Math.min(TW_MAX_C, Math.max(TW_MIN_C, limit));
   }
 
   function fmtAge(ms) {
@@ -87,16 +112,19 @@
           <div class="temp"><span class="temp__value" data-field="temp">—</span><span class="temp__unit">°C</span></div>
           <p class="temp__label" data-field="label">esperando la primera lectura</p>
         </div>
+        <p class="temp__sub" data-field="sub">bulbo húmedo · esperando el sensor</p>
         <div class="gauge" aria-hidden="true">
-          <div class="gauge__fill" data-field="fill"></div>
+          <div class="gauge__zones" data-field="zones"></div>
+          <div class="gauge__ceiling" data-field="ceiling"></div>
           <div class="gauge__mark" data-field="mark"></div>
+          <div class="gauge__needle" data-field="needle"></div>
         </div>
-        <div class="gauge__scale" aria-hidden="true"><span>${MIN_T} °C</span><span>${MAX_T} °C</span></div>
+        <div class="gauge__scale"><span>${TW_SCALE_MIN} °C</span><span data-field="limit">límite —</span><span>${TW_SCALE_MAX} °C</span></div>
         <div class="fan" data-field="fan">
           <div class="fan__rotor" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
           <p class="fan__copy">
             <span data-field="fancopy">Ventilador apagado</span>
-            <small data-field="fansub">automático por umbral</small>
+            <small data-field="fansub">automático por Tw</small>
           </p>
         </div>
         <div class="controls">
@@ -105,11 +133,11 @@
               (mode) => `<button type="button" data-action="fan" data-value="${mode.value}">${mode.label}</button>`,
             ).join("")}
           </div>
-          <label class="threshold">
-            <span>Umbral <b data-field="thr">${DEFAULT_T.toFixed(1)} °C</b></span>
-            <input type="range" min="${MIN_T}" max="${MAX_T}" step="0.5" value="${DEFAULT_T}" data-action="threshold" aria-label="Umbral de temperatura">
+          <label class="humidity">
+            <span>Humedad <b data-field="hum">${RH_DEFAULT} %</b> <em>simulada</em></span>
+            <input type="range" min="${RH_MIN}" max="${RH_MAX}" step="${RH_STEP}" value="${RH_DEFAULT}" data-action="humidity" aria-label="Humedad relativa simulada">
           </label>
-          <p class="hint">Automático: se enciende al pasar el umbral. Encender y Apagar lo fuerzan a mano.</p>
+          <p class="hint">La humedad es simulada: al subirla el límite del cuerpo humano se corre hacia arriba. Automático enciende el ventilador al llegar al límite; Encender y Apagar lo fuerzan a mano.</p>
         </div>
         <footer class="card__foot">
           <span class="sync" data-field="sync">—</span>
@@ -125,30 +153,65 @@
       sendOrder(id, { fan: button.dataset.value });
     });
 
-    const slider = card.querySelector('input[data-action="threshold"]');
+    const slider = card.querySelector('input[data-action="humidity"]');
+    // Al mover el deslizador la tarjeta responde al instante: el límite, la
+    // franja amarilla y el color se recalculan antes de que conteste el hub.
     slider.addEventListener("input", () => {
-      const value = Number(slider.value);
-      setField(card, "thr", `${value.toFixed(1)} °C`);
-      card.querySelector('[data-field="mark"]').style.left = `${pct(value)}%`;
+      const device = state.devices.get(id) || {};
+      paintReadout(card, numOrNull(device.tw), numOrNull(device.temperature), Number(slider.value), Boolean(device.online));
     });
     slider.addEventListener("change", () => {
-      sendOrder(id, { threshold: Number(slider.value) });
+      sendOrder(id, { humidity: Number(slider.value) });
     });
   }
 
-  function toneOf(temperature, threshold) {
-    if (temperature == null) return "none";
-    if (temperature >= threshold) return "hot";
-    if (temperature >= threshold - WARM_BAND) return "warm";
-    return "cold";
+  // ── Zonas: seguro · aviso · sin compensación ───────────────
+  function toneOf(tw, humidity) {
+    if (tw == null) return "none";
+    const limit = criticalTw(humidity);
+    if (tw >= limit) return "hot";
+    if (tw >= limit - WARN_BAND) return "warn";
+    return "safe";
   }
 
-  function toneLabel(temperature, threshold, online) {
-    if (temperature == null) return online ? "leyendo el sensor…" : "sin datos";
+  function toneLabel(tw, humidity, online) {
+    if (tw == null) return online ? "leyendo el sensor…" : "sin datos";
     if (!online) return "última lectura";
-    if (temperature >= threshold) return "sobre el umbral · enfriando";
-    if (temperature >= threshold - WARM_BAND) return "templado";
-    return "fresco";
+    const limit = criticalTw(humidity);
+    if (tw >= limit) return "sin compensación";
+    if (tw >= limit - WARN_BAND) return "estrés inminente";
+    return "zona segura";
+  }
+
+  function paintReadout(card, tw, temperature, humidity, online) {
+    const limit = criticalTw(humidity);
+    const warnEdge = limit - WARN_BAND;
+
+    card.dataset.tone = toneOf(tw, humidity);
+    setField(card, "temp", tw == null ? "—" : tw.toFixed(1));
+    setField(card, "label", toneLabel(tw, humidity, online));
+    setField(card, "limit", `límite ${limit.toFixed(1)} °C`);
+    setField(card, "hum", `${Math.round(humidity)} %`);
+    setField(
+      card,
+      "sub",
+      temperature == null
+        ? "bulbo húmedo · esperando el sensor"
+        : `bulbo húmedo · aire ${temperature.toFixed(1)} °C · humedad ${Math.round(humidity)} %`,
+    );
+
+    // Las franjas del gauge salen del límite, así que se corren con la humedad.
+    card.querySelector('[data-field="zones"]').style.background =
+      `linear-gradient(90deg,#34d399 0 ${pct(warnEdge)}%,#fbbf24 ${pct(warnEdge)}% ${pct(limit)}%,#f87171 ${pct(limit)}% 100%)`;
+    card.querySelector('[data-field="mark"]').style.left = `${pct(limit)}%`;
+    card.querySelector('[data-field="ceiling"]').style.left = `${pct(TW_CEILING)}%`;
+
+    const needle = card.querySelector('[data-field="needle"]');
+    needle.hidden = tw == null;
+    needle.style.left = `${pct(tw == null ? TW_SCALE_MIN : tw)}%`;
+
+    const slider = card.querySelector('input[data-action="humidity"]');
+    if (document.activeElement !== slider) slider.value = String(Math.round(humidity));
   }
 
   function renderCard(device) {
@@ -156,22 +219,24 @@
     if (!card) return;
 
     const online = Boolean(device.online);
-    const temperature = typeof device.temperature === "number" ? device.temperature : null;
-    const threshold = Number.isFinite(device.threshold) ? device.threshold : DEFAULT_T;
+    const temperature = numOrNull(device.temperature);
+    const tw = numOrNull(device.tw);
     const fanMode = FAN_SUB[device.fanMode] ? device.fanMode : "auto";
     const age = ageOf(device);
+
+    // Si el dedo está en el deslizador manda el deslizador, no el último estado.
+    const slider = card.querySelector('input[data-action="humidity"]');
+    const savedHumidity = numOrNull(device.humidity);
+    const humidity = document.activeElement === slider
+      ? Number(slider.value)
+      : (savedHumidity == null ? RH_DEFAULT : savedHumidity);
 
     card.style.setProperty("--accent", device.color || "#667eea");
     card.classList.toggle("is-offline", !online);
     card.classList.toggle("is-live", online);
-    card.dataset.tone = toneOf(temperature, threshold);
 
     setField(card, "chip", online ? "en línea" : "sin conexión");
-    setField(card, "temp", temperature == null ? "—" : temperature.toFixed(1));
-    setField(card, "label", toneLabel(temperature, threshold, online));
-
-    card.querySelector('[data-field="fill"]').style.width = temperature == null ? "0%" : `${pct(temperature)}%`;
-    card.querySelector('[data-field="mark"]').style.left = `${pct(threshold)}%`;
+    paintReadout(card, tw, temperature, humidity, online);
 
     card.querySelector('[data-field="fan"]').classList.toggle("is-on", Boolean(device.fan));
     setField(card, "fancopy", device.fan ? "Ventilador encendido" : "Ventilador apagado");
@@ -180,10 +245,6 @@
     card.querySelectorAll('button[data-action="fan"]').forEach((button) => {
       button.setAttribute("aria-pressed", String(button.dataset.value === fanMode));
     });
-
-    setField(card, "thr", `${threshold.toFixed(1)} °C`);
-    const slider = card.querySelector('input[data-action="threshold"]');
-    if (document.activeElement !== slider) slider.value = String(threshold);
 
     const sync = card.querySelector('[data-field="sync"]');
     let text = "aplicado ✓";

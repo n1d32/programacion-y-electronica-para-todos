@@ -6,10 +6,16 @@
  *   LM35 ──► ESP32 ──► ventilador + LED RGB
  *               │
  *               └─ cada segundo ──POST──► hub (Node) ──► tablets
- *                          ◄── fan/thr/ver ──┘
+ *                          ◄── fan/hum/ver ──┘
  *
  * Solo necesita la URL del hub (una dirección para las 4 casas) y su
- * DEVICE_ID (casa1, casa2, …). Si el hub se cae, sigue regulando solo.
+ * DEVICE_ID (casa1, casa2, …). Si el hub se cae, sigue regulando solo con
+ * la última humedad que recibió.
+ *
+ * La casa mide temperatura del aire (LM35) y el panel manda la humedad del
+ * escenario. Con las dos se calcula el BULBO HÚMEDO (Tw), que es lo que
+ * decide el color del LED: el límite del cuerpo humano no es la temperatura
+ * del aire sino el bulbo húmedo (ver README, "Bulbo húmedo y compensabilidad").
  *
  * Cableado (el que está funcionando en las placas): LM35 en GPIO32,
  * ventilador en GPIO4, LED RGB en R=26 G=25 B=33 (ánodo común) y LED de
@@ -18,6 +24,7 @@
 
 #include <WiFi.h>
 #include <HTTPClient.h>
+#include <math.h>
 
 #if __has_include("hub_config.h")
   #include "hub_config.h"
@@ -45,19 +52,33 @@ const int RGB_OFF = HIGH;
 // ── PROCESAMIENTO ─────────────────────────────────────────
 const float FILTER_ALPHA  = 0.15;
 const float HYSTERESIS_C  = 1.0;   // histéresis del ventilador: no se apaga de golpe
-const float WARM_BAND_C   = 3.0;   // franja templada (amarillo): umbral − 3 °C
-const float MIN_THRESHOLD = 10.0;
-const float MAX_THRESHOLD = 50.0;
+const float WARN_BAND_C   = 3.0;   // franja de aviso (amarillo) bajo el límite
+
+// Límite de compensabilidad (Tw crítica) según la humedad del escenario:
+// 25 °C con aire seco, 31 °C con aire saturado, lineal entre 20 % y 90 % HR.
+// Fuentes y porqué de cada número: README, "Bulbo húmedo y compensabilidad".
+const float TW_MIN_C   = 25.0;   // aire caliente y seco (PSU HEAT: 25–28)
+const float TW_MAX_C   = 31.0;   // aire cálido y húmedo (PSU HEAT: 30–31)
+const float RH_DRY_PCT = 20.0;
+const float RH_WET_PCT = 90.0;
+const float TW_CEILING_C = 35.0; // Sherwood & Huber (2010): referencia teórica
+
+// La humedad no se mide: el taller no tiene sensor de humedad, la manda el
+// panel como escenario ("hoy hay 70 % de humedad").
+const float MIN_HUMIDITY     = 30.0;
+const float MAX_HUMIDITY     = 100.0;
+const float DEFAULT_HUMIDITY = 60.0;
 
 const unsigned long SAMPLE_INTERVAL_MS = 50;
 const unsigned long REPORT_INTERVAL_MS = 1000;
 
 // ── ESTADO ────────────────────────────────────────────────
-// Orden del panel: 0 = automático por umbral · 1 = encendido a mano · 2 = apagado a mano
+// Orden del panel: 0 = automático por límite · 1 = encendido a mano · 2 = apagado a mano
 enum FanMode { FAN_AUTO, FAN_ON, FAN_OFF };
 
-float temperatureC  = NAN;
-float thresholdC    = 24.0;
+float temperatureC  = NAN;                  // aire, lo que mide el LM35
+float twC           = NAN;                  // bulbo húmedo, lo que ve el panel
+float humidityPct   = DEFAULT_HUMIDITY;     // escenario que manda el panel
 bool  sensorValid   = false;
 bool  fanOn         = false;
 FanMode fanMode     = FAN_AUTO;
@@ -80,6 +101,32 @@ void sampleTemperature() {
   }
 }
 
+// ── ESCALA DEL CUERPO HUMANO (bulbo húmedo) ──────────────
+// Límite de compensabilidad: el Tw a partir del cual el cuerpo ya no logra
+// perder el calor que produce. Es más bajo en aire seco (25 °C) que en aire
+// húmedo (31 °C). Entre 20 % y 90 % de humedad se interpola lineal.
+float criticalTwC(float rh) {
+  float t = TW_MIN_C + (TW_MAX_C - TW_MIN_C) * (rh - RH_DRY_PCT) / (RH_WET_PCT - RH_DRY_PCT);
+  return constrain(t, TW_MIN_C, TW_MAX_C);
+}
+
+// Bulbo húmedo (Stull 2011, válido de 5 % a 99 % de humedad y −20 a 50 °C).
+// Es el mismo cálculo que hacen el panel y el simulador: si cambia acá,
+// cambiarlo también en hub/public/app.js y mock_devices.js.
+float wetBulbC(float tAir, float rh) {
+  if (isnan(tAir) || isnan(rh)) return NAN;
+
+  float R  = constrain(rh, 1.0, 100.0);
+  float tw = tAir * atan(0.151977 * sqrt(R + 8.313659))
+           + atan(tAir + R)
+           - atan(R - 1.676331)
+           + 0.00391838 * pow(R, 1.5) * atan(0.023101 * R)
+           - 4.686035;
+
+  if (tw > tAir) tw = tAir;     // a 100 % de humedad la fórmula se pasa un pelo
+  return tw;
+}
+
 // ── ACTUATORS ─────────────────────────────────────────────
 void setRGB(bool red, bool green, bool blue) {
   digitalWrite(ledR_pin, red   ? RGB_ON : RGB_OFF);
@@ -88,30 +135,33 @@ void setRGB(bool red, bool green, bool blue) {
 }
 
 void updateOutputs() {
+  float critical = criticalTwC(humidityPct);
+  twC = sensorValid ? wetBulbC(temperatureC, humidityPct) : NAN;
+
   if (fanMode == FAN_ON) {
-    fanOn = true;                                    // lo pidió el panel
+    fanOn = true;                                     // lo pidió el panel
   } else if (fanMode == FAN_OFF) {
-    fanOn = false;                                   // lo pidió el panel
+    fanOn = false;                                    // lo pidió el panel
   } else if (!sensorValid) {
-    fanOn = false;                                   // sin sensor no regulamos
+    fanOn = false;                                    // sin sensor no regulamos
   } else if (fanOn) {
-    fanOn = temperatureC > thresholdC - HYSTERESIS_C; // sigue hasta enfriar
+    fanOn = twC > critical - HYSTERESIS_C;            // sigue hasta enfriar
   } else {
-    fanOn = temperatureC >= thresholdC;               // automático por umbral
+    fanOn = twC >= critical;                          // automático por límite
   }
 
   digitalWrite(fan_pin, fanOn ? HIGH : LOW);
   digitalWrite(led_pin, fanOn ? HIGH : LOW);
 
-  // verde = fresco · amarillo = templado · rojo = sobre el umbral
+  // verde = seguro · amarillo = aviso (3 °C antes del límite) · rojo = límite
   if (!sensorValid) {
     setRGB(false, false, false);
-  } else if (temperatureC >= thresholdC) {
-    setRGB(true, false, false);                        // rojo
-  } else if (temperatureC >= thresholdC - WARM_BAND_C) {
-    setRGB(true, true, false);                         // amarillo = rojo + verde
+  } else if (twC >= critical) {
+    setRGB(true, false, false);                       // rojo
+  } else if (twC >= critical - WARN_BAND_C) {
+    setRGB(true, true, false);                        // amarillo = rojo + verde
   } else {
-    setRGB(false, true, false);                        // verde
+    setRGB(false, true, false);                       // verde
   }
 }
 
@@ -122,12 +172,12 @@ const char *fanModeName(int mode) {
   return "auto";
 }
 
-void applyDesired(int version, int desiredFanMode, float desiredThreshold) {
+void applyDesired(int version, int desiredFanMode, float desiredHumidity) {
   if (version <= appliedVersion) return;   // ya aplicamos esa versión
 
   appliedVersion = version;
   fanMode = (FanMode)desiredFanMode;
-  thresholdC = constrain(desiredThreshold, MIN_THRESHOLD, MAX_THRESHOLD);
+  humidityPct = constrain(desiredHumidity, MIN_HUMIDITY, MAX_HUMIDITY);
 
   updateOutputs();
   Serial.print("Hub -> ver=");
@@ -136,12 +186,14 @@ void applyDesired(int version, int desiredFanMode, float desiredThreshold) {
   Serial.print(fanModeName(fanMode));
   Serial.print("  fan=");
   Serial.print(fanOn ? "ON" : "off");
-  Serial.print("  umbral=");
-  Serial.print(thresholdC, 1);
+  Serial.print("  humedad=");
+  Serial.print(humidityPct, 0);
+  Serial.print(" %  limite Tw=");
+  Serial.print(criticalTwC(humidityPct), 1);
   Serial.println(" C");
 }
 
-// Envía el estado y aplica la respuesta del hub: fan / thr / ver.
+// Envía el estado y aplica la respuesta del hub: fan / hum / ver.
 void reportToHub() {
   if (WiFi.status() != WL_CONNECTED) return;
 
@@ -155,6 +207,8 @@ void reportToHub() {
 
   String body = "t=";
   body += sensorValid ? String(temperatureC, 1) : String("");
+  body += "&tw=";
+  body += (sensorValid && !isnan(twC)) ? String(twC, 1) : String("");
   body += "&fan=";
   body += fanOn ? "1" : "0";
   body += "&ver=";
@@ -165,7 +219,7 @@ void reportToHub() {
     String reply = http.getString();
     int version = -1;
     int fan     = -1;
-    float thr   = NAN;
+    float hum   = NAN;
 
     int start = 0;
     while (start < (int)reply.length()) {
@@ -183,13 +237,13 @@ void reportToHub() {
           else if (value == "off") fan = FAN_OFF;
           else if (value == "auto") fan = FAN_AUTO;
         }
-        else if (key == "thr") thr = value.toFloat();
+        else if (key == "hum") hum = value.toFloat();
       }
       start = end + 1;
     }
 
-    if (version >= 0 && fan >= 0 && !isnan(thr)) {
-      applyDesired(version, fan, thr);
+    if (version >= 0 && fan >= 0 && !isnan(hum)) {
+      applyDesired(version, fan, hum);
     }
   } else if (code > 0) {
     Serial.print("El hub respondió ");
@@ -243,6 +297,13 @@ void setup() {
   Serial.println("=== Casa Sustentable · casa conectada al hub ===");
   Serial.print("DEVICE_ID: ");
   Serial.println(DEVICE_ID);
+  Serial.print("Limite Tw: ");
+  Serial.print(TW_MIN_C, 0);
+  Serial.print(" C (aire seco) a ");
+  Serial.print(TW_MAX_C, 0);
+  Serial.print(" C (aire humedo) · techo teorico ");
+  Serial.print(TW_CEILING_C, 0);
+  Serial.println(" C");
 
   connectWiFi();
   sampleTemperature();
