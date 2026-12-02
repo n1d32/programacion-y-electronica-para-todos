@@ -188,16 +188,16 @@
     const warnEdge = limit - WARN_BAND;
 
     card.dataset.tone = toneOf(tw, humidity);
-    setField(card, "temp", tw == null ? "—" : tw.toFixed(1));
+    setField(card, "temp", temperature == null ? "—" : temperature.toFixed(1));
     setField(card, "label", toneLabel(tw, humidity, online));
     setField(card, "limit", `límite ${limit.toFixed(1)} °C`);
     setField(card, "hum", `${Math.round(humidity)} %`);
     setField(
       card,
       "sub",
-      temperature == null
+      tw == null
         ? "bulbo húmedo · esperando el sensor"
-        : `bulbo húmedo · aire ${temperature.toFixed(1)} °C · humedad ${Math.round(humidity)} %`,
+        : `bulbo húmedo ${tw.toFixed(1)} °C · humedad ${Math.round(humidity)} %`,
     );
 
     // Las franjas del gauge salen del límite, así que se corren con la humedad.
